@@ -779,6 +779,41 @@ it('keeps the composer clear during Pi thinking and never overwrites a newer dra
   expect(prompt.value).toBe('new draft');
 });
 
+it('keeps historical unconfirmed receipts in diagnostics after the current error clears', async () => {
+  const b = await browser();
+  const original = operationId.parse('original-prompt');
+  b.state.operations = [
+    { operation: original, method: 'prompt', status: 'uncertain' },
+    ...Array.from({ length: 12 }, (_, index) => ({
+      operation: operationId.parse(`completed-${index}`),
+      method: 'prompt' as const,
+      status: 'completed' as const,
+    })),
+  ];
+  b.state.error = 'Connection lost';
+  b.update();
+  const banner = b.document.querySelector<HTMLElement>('#error')!;
+  await expect.poll(() => banner.textContent).toContain('Connection lost');
+  expect(banner.hidden).toBe(false);
+
+  delete b.state.error;
+  b.update(2);
+  await expect.poll(() => banner.hidden).toBe(true);
+  const receipts = b.document.querySelector<HTMLElement>(
+    '#session-options #diagnostics #operations',
+  )!;
+  expect(receipts.textContent).toContain(original);
+  const query = receipts.querySelector('button')!;
+  expect(query.textContent).toBe('查询 1 项未确认操作的回执（不会重发）');
+  query.click();
+  expect(b.sent.at(-1)).toEqual({ type: 'recover_operations' });
+
+  b.state.operations[0].code = 'unknown';
+  b.update(3);
+  await expect.poll(() => receipts.textContent).toContain('停止跟踪 1 项未找到回执的操作');
+  expect(banner.hidden).toBe(true);
+});
+
 it('dismisses a red error across updates but shows a new operation failure', async () => {
   const b = await browser();
   b.state.error = 'provider unavailable';

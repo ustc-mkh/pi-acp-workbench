@@ -2580,7 +2580,7 @@ SOFTWARE.
 
 
 ========================================================================
-cross-spawn@7.0.6
+cross-spawn@7.1.2
 License: MIT
 
 The MIT License (MIT)

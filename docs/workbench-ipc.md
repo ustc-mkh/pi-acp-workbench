@@ -55,7 +55,7 @@ mutation 返回 `type: reply` 和类型化 receipt；普通查询返回 `type: q
 
 分页使用服务端返回的游标，不自行构造；切换筛选重新开始。归档正文完整读取后校验哈希，单片所带全内容哈希不能独立验证该片。`content_batch` 因帧预算省略的尾部请求需继续读取。
 
-`management` 额外指定 `refresh_models:true` 时会启动临时 Pi metadata worker，只读本地目录，不创建业务会话或推理；普通查询只读缓存。读取模型设置时可传 `query.catalogue_session`。宿主按该会话的 Agent 返回已保存设置，并补入该会话目录中的模型。每行的 `effective.price` 和 `context_window` 是生效值，`effective.price_source` 和 `effective.context_source` 分别标记 `user`、`catalogue` 或 `unknown`。统计按 `query.group` 分组，不能同时指定 `catalogue_session`。时间过滤和日期分组使用 UTC 毫秒，费用与缺失值规则见[模型与用量](workbench-management.md)。
+`management` 额外指定 `refresh_models:true` 时会启动临时 Pi metadata worker，只读本地目录，不创建业务会话或推理；普通查询只读缓存。读取模型设置时可传 `query.catalogue_session`。宿主按该会话的 Agent 返回模型设置。Pi 有成功刷新的目录快照后，模型设置只列出快照中的可用模型。每行的 `effective.price` 和 `context_window` 是生效值，`effective.price_source` 和 `effective.context_source` 分别标记 `user`、`catalogue` 或 `unknown`。统计按 `query.group` 分组，不能同时指定 `catalogue_session`，仍使用历史模型的自定义价格和倍率。时间过滤和日期分组使用 UTC 毫秒，费用与缺失值规则见[模型与用量](workbench-management.md)。
 
 ## 订阅与恢复
 

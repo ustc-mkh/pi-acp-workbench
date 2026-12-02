@@ -50,6 +50,10 @@ CREATE TABLE model_settings (
     price_multiplier REAL NOT NULL DEFAULT 1 CHECK(price_multiplier >= 0 AND price_multiplier <= 1000000), context_override INTEGER CHECK(context_override IS NULL OR (context_override > 0 AND context_override <= 100000000)),
     PRIMARY KEY(harness,model)
 ) STRICT;
+CREATE TABLE pi_model_catalogue (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    models_json TEXT NOT NULL CHECK(json_valid(models_json) AND json_type(models_json)='array')
+) STRICT;
 CREATE TABLE model_context_clock (
     id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision BETWEEN 0 AND 9007199254740991)
 ) STRICT;

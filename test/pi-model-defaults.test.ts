@@ -49,22 +49,28 @@ it('reads unconfigured official metadata through the real Pi extension seam with
   };
   const registry = {
     refresh: async () => {},
-    find: () => alias,
+    find: (provider: string, id: string) =>
+      [alias, official].find((model) => model.provider === provider && model.id === id),
     getAll: () => [official, alias],
     getAvailable: () => [alias],
   };
+  const setModel = vi.fn(async () => true);
   installContextConfig({
     registerCommand: (_name, c) => {
       handler = c.handler;
     },
-    setModel: async () => true,
+    setModel,
     appendEntry: (customType, data) => entries.push({ type: 'custom', customType, data }),
   });
   const proc = {
     getState: async () => ({}),
     prompt: async (text: string) => {
       expect(text.startsWith('/workbench-context ')).toBe(true);
-      await handler(text.split(' ')[1], { isIdle: () => true, modelRegistry: registry });
+      await handler(text.split(' ')[1], {
+        isIdle: () => true,
+        model: { provider: 'custom', id: 'deleted' },
+        modelRegistry: registry,
+      });
     },
     request: async (q: { type: string }) => ({
       success: true,
@@ -72,6 +78,7 @@ it('reads unconfigured official metadata through the real Pi extension seam with
     }),
   } as unknown as PiProcess;
   expect(await refreshPiModels(proc, undefined, true)).toBe(true);
+  expect(setModel).not.toHaveBeenCalled();
   expect(entries).toHaveLength(1);
   expect(entries[0]).toMatchObject({ customType: MODEL_DEFAULTS });
   expect(getPiModelMetadata(proc)?.candidates?.[0]).toMatchObject({

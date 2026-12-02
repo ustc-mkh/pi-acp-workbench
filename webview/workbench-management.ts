@@ -23,11 +23,21 @@ const field = (label: string, input: HTMLElement) => {
   n.append(input);
   return n;
 };
+function formatCacheHitRate(usage?: ManagementData['groups'][number] | null) {
+  if (!usage) return '—';
+  let rate = usage.cache_hit_rate;
+  if (rate === undefined && usage.missing === 0) {
+    const input = usage.input + usage.cache_read + usage.cache_write;
+    if (input > 0) rate = usage.cache_read / input;
+  }
+  return rate == null ? '—' : `${(rate * 100).toFixed(1)}%`;
+}
 export class ManagementPanel {
   readonly root = el('details');
   private body = el('section');
   private status = el('p');
   private data?: ManagementData;
+  private modelData?: ManagementData;
   private view?: SessionView;
   private sessions: SessionSummary[] = [];
   private request = 0;
@@ -75,7 +85,8 @@ export class ManagementPanel {
     this.root.append(el('summary', '模型与用量'), heading, this.status, this.body);
     this.root.addEventListener('toggle', () => {
       this.changed();
-      if (this.root.open && !this.data && !this.pending && !this.readFailed) this.load();
+      const data = this.mode === 'models' ? this.modelData : this.data;
+      if (this.root.open && !data && !this.pending && !this.readFailed) this.load();
     });
   }
   setView(
@@ -119,7 +130,7 @@ export class ManagementPanel {
     else if (
       this.root.open &&
       this.mode === 'models' &&
-      this.data &&
+      this.modelData &&
       JSON.stringify(previousModels) !== JSON.stringify(view?.catalogue.models)
     )
       this.load();
@@ -169,10 +180,10 @@ export class ManagementPanel {
         if (this.statisticsPage === 0) this.statisticsCursors = [undefined];
         this.statisticsCursors[this.statisticsPage] = this.requestedCursor;
         this.statisticsCursors.length = this.statisticsPage + 1;
-      }
+      } else this.modelData = m.data;
       for (const [key, submitted] of this.submittedDrafts) {
         const a = submitted.action;
-        const saved = this.data.models.find(
+        const saved = m.data.models.find(
           (row) => row.model === a.model && row.harness === this.view?.harness,
         );
         const priceEqual =
@@ -270,11 +281,14 @@ export class ManagementPanel {
       return;
     }
     const harness = this.view?.harness ?? 'Pi';
-    const models =
-      this.view?.catalogue.models ??
-      (this.data?.models ?? [])
-        .filter((m) => m.harness === harness)
-        .map((m) => ({ id: m.model, name: m.model }));
+    const sessionModels = this.view?.catalogue.models ?? [];
+    const sessionNames = new Map<string, string>(sessionModels.map((m) => [m.id, m.name]));
+    const models = this.modelData
+      ? this.modelData.models
+          .filter((m) => m.harness === harness)
+          .map((m) => ({ id: m.model, name: sessionNames.get(m.model) ?? m.model }))
+      : sessionModels;
+    const titleModels = this.view ? models.filter((m) => sessionNames.has(m.id)) : models;
     const titleSettings = el('label');
     titleSettings.className = 'title-model-setting';
     const titleChoice = el('select');
@@ -282,14 +296,15 @@ export class ManagementPanel {
     for (const [value, label] of [
       ['', '跟随当前会话模型'],
       ['off', '关闭自动命名'],
-      ...models.map((m) => [m.id, m.name]),
+      ...titleModels.map((m) => [m.id, m.name]),
     ]) {
       const option = el('option', label);
       option.value = value;
       titleChoice.append(option);
     }
     titleChoice.disabled = !this.view;
-    titleChoice.value = this.data?.naming_policy === 'off' ? 'off' : this.data?.title_model || '';
+    titleChoice.value =
+      this.modelData?.naming_policy === 'off' ? 'off' : this.modelData?.title_model || '';
     titleChoice.onchange = () =>
       this.mutate({
         action: 'naming',
@@ -311,15 +326,11 @@ export class ManagementPanel {
     list.className = 'model-price-list';
     const render = () => {
       list.replaceChildren();
-      const known = new Map<string, string>();
-      for (const m of models) known.set(m.id, m.name);
-      for (const m of this.data?.models ?? [])
-        if (m.harness === harness && !known.has(m.model)) known.set(m.model, m.model);
       const groups = new Map<string, [string, string][]>();
-      for (const row of known) {
-        const provider = row[0].includes('/') ? row[0].split('/')[0] : '当前供应商';
+      for (const { id, name } of models) {
+        const provider = id.includes('/') ? id.split('/')[0] : '当前供应商';
         if (!groups.has(provider)) groups.set(provider, []);
-        groups.get(provider)!.push(row);
+        groups.get(provider)!.push([id, name]);
       }
       let shown = 0;
       for (const [provider, models] of groups) {
@@ -360,7 +371,9 @@ export class ManagementPanel {
           );
         for (const [model, name] of matching) {
           if (++shown > 100) break;
-          const saved = this.data?.models.find((m) => m.harness === harness && m.model === model);
+          const saved = this.modelData?.models.find(
+            (m) => m.harness === harness && m.model === model,
+          );
           const card = el('section');
           card.className = 'model-price-card model-row';
           card.dataset.model = `${harness}:${model}`;
@@ -383,7 +396,7 @@ export class ManagementPanel {
           visibility.className = 'model-visibility';
           visible.setAttribute('aria-label', 'Visible in model selector');
           modelHeading.append(visibility);
-          if (this.view && !this.view.catalogue.models.some((choice) => choice.id === model)) {
+          if (this.view && !sessionNames.has(model)) {
             card.append(el('small', '当前会话的模型列表尚未提供此模型。'));
           }
           const grid = el('div');
@@ -672,12 +685,7 @@ export class ManagementPanel {
     for (const [label, value] of [
       ['总输入', t ? (t.input + t.cache_read + t.cache_write).toLocaleString() : '—'],
       ['输出', t?.output.toLocaleString() ?? '—'],
-      [
-        '缓存命中',
-        t && !t.cache_missing && t.input + t.cache_read + t.cache_write
-          ? ((100 * t.cache_read) / (t.input + t.cache_read + t.cache_write)).toFixed(1) + '%'
-          : '—',
-      ],
+      ['缓存命中', formatCacheHitRate(t)],
       ['估算费用', t ? '$' + t.estimated_usd.toFixed(4) : '—'],
     ]) {
       const card = el('div');
@@ -693,7 +701,7 @@ export class ManagementPanel {
       this.body.append(
         el(
           'p',
-          `缺失用量 ${t.missing} · 缺失缓存 ${t.cache_missing} · 未定价 ${t.unpriced}；费用仅为已知部分的估算。`,
+          `缺失用量 ${t.missing} · 缺失缓存 ${t.cache_missing} · 未定价 ${t.unpriced}。命中率跳过缺失用量的调用，缺失缓存按 0 计算。费用仅为已知部分的估算。`,
         ),
       );
     const tabs = el('div');
@@ -795,11 +803,7 @@ export class ManagementPanel {
           r.cache_read.toLocaleString(),
           (r.input + r.cache_read + r.cache_write).toLocaleString(),
           r.output.toLocaleString(),
-          r.cache_missing
-            ? '未知'
-            : r.input + r.cache_read + r.cache_write
-              ? ((100 * r.cache_read) / (r.input + r.cache_read + r.cache_write)).toFixed(1) + '%'
-              : '—',
+          formatCacheHitRate(r),
           '$' + r.estimated_usd.toFixed(4),
         ].map((v) => el('td', String(v))),
       );

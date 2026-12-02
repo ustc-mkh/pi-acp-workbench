@@ -270,6 +270,88 @@ async fn profile_refresh_loads_default_prices_and_context_without_any_session() 
 }
 
 #[tokio::test]
+async fn pi_model_settings_follow_catalogue_refresh_without_losing_historical_prices() {
+    let root = std::env::temp_dir().join(format!("removed-pi-model-{}", uuid::Uuid::new_v4()));
+    let app = app_at(&root);
+    let session = create(&app).await;
+    let removed = "custom/removed";
+    let current = "custom/current";
+    let catalogue = |ids: &[&str]| ProviderModels {
+        models: ids
+            .iter()
+            .map(|id| ProviderModel {
+                model: (*id).into(),
+                price: None,
+                context_window: None,
+            })
+            .collect(),
+        candidates: vec![],
+        context_ack: None,
+    };
+    app.database()
+        .profile_model_defaults(catalogue(&[removed, current]))
+        .await
+        .unwrap();
+    let page = ManagementQuery {
+        catalogue_session: Some(session.clone()),
+        group: None,
+        ..query("model")
+    };
+    assert_eq!(data(&app, page.clone()).await.models.len(), 2);
+    manage(
+        &app,
+        &session,
+        ManagementAction::Model {
+            model: removed.into(),
+            hidden: true,
+            price: Some(Price {
+                input: 2.0,
+                output: 3.0,
+                cache_read: 0.0,
+                cache_write: 0.0,
+            }),
+        },
+    )
+    .await;
+    app.database()
+        .model_defaults(session.clone(), catalogue(&[current]))
+        .await
+        .unwrap();
+    let settings = data(&app, page.clone()).await;
+    assert_eq!(settings.models.len(), 1);
+    assert_eq!(settings.models[0].model, current);
+    let historical = data(&app, query("model")).await;
+    let saved = historical
+        .models
+        .iter()
+        .find(|m| m.model == removed)
+        .unwrap();
+    assert!(saved.hidden);
+    assert_eq!(saved.price.as_ref().unwrap().input, 2.0);
+
+    app.database()
+        .profile_model_defaults(catalogue(&[]))
+        .await
+        .unwrap();
+    app.shutdown_checked().await.unwrap();
+    drop(app);
+    let app = app_at(&root);
+    assert!(data(&app, page.clone()).await.models.is_empty());
+    assert!(data(
+        &app,
+        ManagementQuery {
+            catalogue_session: None,
+            ..page
+        }
+    )
+    .await
+    .models
+    .is_empty());
+    app.shutdown_checked().await.unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn management_prices_stats_missing_usage_filters_and_restart_are_cold_and_durable() {
     let root = std::env::temp_dir().join(format!("management-{}", uuid::Uuid::new_v4()));
     let env = HashMap::from([("WORKBENCH_CONTRACT_MANAGEMENT".into(), "1".into())]);
@@ -638,6 +720,41 @@ async fn removed_session_usage_keeps_last_title_for_single_and_batch_removal_aft
 }
 
 #[tokio::test]
+async fn cache_hit_rate_uses_complete_usage_and_treats_missing_cache_fields_as_zero() {
+    let (app, root) = app();
+    let sql = rusqlite::Connection::open(root.join("workbench.sqlite3")).unwrap();
+    sql.execute_batch(
+        "INSERT INTO usage_facts(id,session,harness,model,kind,occurred_at,input,output,cache_read,cache_write) VALUES
+            ('complete','s','Pi','mixed','inference',10,100,10,50,10),
+            ('no-cache','s','Pi','mixed','inference',10,40,8,NULL,NULL),
+            ('no-write','s','Pi','mixed','inference',10,20,5,20,NULL),
+            ('no-read','s','Pi','mixed','inference',10,10,2,NULL,10),
+            ('no-output','s','Pi','mixed','inference',10,900,NULL,500,0),
+            ('no-input','s','Pi','mixed','inference',10,NULL,2,100,0),
+            ('zero','s','Pi','zero','inference',10,100,2,NULL,NULL),
+            ('unknown','s','Pi','unknown','inference',10,80,NULL,40,0)",
+    )
+    .unwrap();
+    drop(sql);
+
+    let stats = data(&app, query("model")).await;
+    let model = |key| stats.groups.iter().find(|row| row.key == key).unwrap();
+    let mixed = model("Pi/mixed");
+    assert_eq!(mixed.missing, 2);
+    assert_eq!(mixed.cache_missing, 3);
+    assert_eq!(mixed.cache_read, 670);
+    assert!((mixed.cache_hit_rate.unwrap() - 70.0 / 260.0).abs() < 1e-12);
+    assert_eq!(model("Pi/zero").cache_hit_rate, Some(0.0));
+    assert_eq!(model("Pi/unknown").cache_hit_rate, None);
+    let total = stats.totals.unwrap().cache_hit_rate.unwrap();
+    assert!((total - 70.0 / 360.0).abs() < 1e-12);
+    let sessions = data(&app, query("session")).await;
+    assert_eq!(sessions.groups[0].cache_hit_rate, Some(total));
+    app.shutdown_checked().await.unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn statistics_sort_before_paging_by_cost_and_numeric_session_number_without_losing_ties() {
     let (app, root) = app();
     let mut sql = rusqlite::Connection::open(root.join("workbench.sqlite3")).unwrap();
@@ -979,7 +1096,7 @@ async fn management_alias_defaults_and_additive_existing_root_upgrade() {
     app.shutdown_checked().await.unwrap();
     // Emulate an otherwise-valid installed 2.0.x root, retaining every old setting.
     let db = rusqlite::Connection::open(root.join("workbench.sqlite3")).unwrap();
-    db.execute_batch("ALTER TABLE model_settings DROP COLUMN price_multiplier; ALTER TABLE model_settings DROP COLUMN context_override; DROP TABLE model_context_intents; DROP TABLE model_context_clock; PRAGMA application_id=0;").unwrap();
+    db.execute_batch("ALTER TABLE model_settings DROP COLUMN price_multiplier; ALTER TABLE model_settings DROP COLUMN context_override; DROP TABLE pi_model_catalogue; DROP TABLE model_context_intents; DROP TABLE model_context_clock; PRAGMA application_id=0;").unwrap();
     drop(db);
     let app = app_at(&root);
     let read = data(&app, query("model")).await;

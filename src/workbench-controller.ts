@@ -622,14 +622,17 @@ export class WorkbenchController {
     try {
       let warning: string | undefined;
       if (message.refresh_models && this.ports.trusted()) {
-        const refresh = (this.modelMetadataRefresh ??= this.client.call(
+        this.modelMetadataRefresh ??= this.client.call(
           {
             method: 'management',
             query: {},
             refresh_models: true,
           },
           { timeoutMs: 60_000 },
-        ));
+        );
+      }
+      const refresh = this.modelMetadataRefresh;
+      if (refresh) {
         try {
           await refresh;
         } catch {

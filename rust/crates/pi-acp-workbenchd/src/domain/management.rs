@@ -199,6 +199,7 @@ pub struct UsageGroup {
     pub cache_read: u64,
     pub cache_write: u64,
     pub estimated_usd: f64,
+    pub cache_hit_rate: Option<f64>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

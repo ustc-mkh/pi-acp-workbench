@@ -226,8 +226,19 @@ pub(super) fn open(root: &Path) -> Result<Connection, StoreError> {
     }
     let needs_multiplier = !columns.iter().any(|c| c == "price_multiplier");
     let needs_context = !columns.iter().any(|c| c == "context_override");
-    if projection_version != 1346978609 || needs_multiplier || needs_context {
+    let needs_catalogue = !connection
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='pi_model_catalogue'")?
+        .exists([])?;
+    if projection_version != 1346978609 || needs_multiplier || needs_context || needs_catalogue {
         let tx = connection.transaction()?;
+        if needs_catalogue {
+            tx.execute_batch(
+                "CREATE TABLE pi_model_catalogue (
+                    id INTEGER PRIMARY KEY CHECK(id=1),
+                    models_json TEXT NOT NULL CHECK(json_valid(models_json) AND json_type(models_json)='array')
+                ) STRICT",
+            )?;
+        }
         if needs_multiplier {
             tx.execute_batch("ALTER TABLE model_settings ADD COLUMN price_multiplier REAL NOT NULL DEFAULT 1 CHECK(price_multiplier >= 0 AND price_multiplier <= 1000000)")?;
         }

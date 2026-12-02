@@ -944,6 +944,11 @@ it('coalesces page metadata refreshes without a selected session and reads each 
     query: { group: 'model' },
     refresh_models: true,
   });
+  const coldRead = controller.receive({
+    type: 'read_management',
+    request_id: 3,
+    query: {},
+  });
   await expect.poll(() => peer.requests.length).toBe(1);
   expect(peer.requests[0].command).toEqual({
     method: 'management',
@@ -951,10 +956,10 @@ it('coalesces page metadata refreshes without a selected session and reads each 
     refresh_models: true,
   });
   peer.query(peer.requests[0], 'management', data);
-  await expect.poll(() => peer.requests.length).toBe(3);
+  await expect.poll(() => peer.requests.length).toBe(4);
   for (const request of peer.requests.slice(1)) peer.query(request, 'management', data);
-  await Promise.all([first, second]);
-  expect(messages.filter((m) => m.type === 'management')).toHaveLength(2);
+  await Promise.all([first, second, coldRead]);
+  expect(messages.filter((m) => m.type === 'management')).toHaveLength(3);
   expect(peer.requests.every((r) => r.command.method === 'management')).toBe(true);
 });
 

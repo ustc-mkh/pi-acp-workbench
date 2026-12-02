@@ -10,7 +10,8 @@ use crate::domain::{
     transition::Transition,
     Harness, SessionId,
 };
-use rusqlite::{params, Connection, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use std::collections::HashSet;
 fn session_model(view: &SessionView) -> &str {
     view.config
         .model
@@ -186,6 +187,14 @@ pub(super) fn models(
         let context = inherited.and_then(|v| v.1).or(m.context_window);
         tx.execute("INSERT INTO model_settings(harness,model,hidden,default_price,context_window) VALUES(?1,?2,0,?3,?4) ON CONFLICT(harness,model) DO UPDATE SET default_price=excluded.default_price,context_window=excluded.context_window",params![provider.as_str(),m.model,price.map(encode).transpose()?,context.map(|n|n as i64)])?;
     }
+    if provider == Harness::Pi {
+        let available: Vec<_> = response.models.iter().map(|m| m.model.as_str()).collect();
+        tx.execute(
+            "INSERT INTO pi_model_catalogue(id,models_json) VALUES(1,?1)
+             ON CONFLICT(id) DO UPDATE SET models_json=excluded.models_json",
+            [encode(&available)?],
+        )?;
+    }
     check_model_settings_budget(&tx)?;
     crate::diagnostics::sqlite_commit(tx)?;
     Ok(())
@@ -262,6 +271,7 @@ fn group(row: &rusqlite::Row<'_>) -> rusqlite::Result<UsageGroup> {
         cache_read: row.get::<_, SafeInteger>(7)?.get(),
         cache_write: row.get::<_, SafeInteger>(8)?.get(),
         estimated_usd: row.get(9)?,
+        cache_hit_rate: row.get(11)?,
     })
 }
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -332,7 +342,7 @@ pub(super) fn read(db: &mut Connection, q: &ManagementQuery) -> Result<Managemen
     if let Some(session) = &q.catalogue_session {
         let view = query::view(&tx, session)?;
         models.retain(|m| m.harness == view.harness);
-        let known: std::collections::HashSet<_> = models.iter().map(|m| m.model.clone()).collect();
+        let known: HashSet<_> = models.iter().map(|m| m.model.clone()).collect();
         for choice in view.catalogue.models {
             if !known.contains(choice.id.as_str()) {
                 models.push(ModelSetting {
@@ -350,6 +360,21 @@ pub(super) fn read(db: &mut Connection, q: &ManagementQuery) -> Result<Managemen
                     context_error: None,
                 });
             }
+        }
+    }
+    if q.group.is_none() {
+        // A missing snapshot means no refresh has succeeded yet. An empty
+        // snapshot is authoritative, even if a session still lists old models.
+        let catalogue: Option<String> = tx
+            .query_row(
+                "SELECT models_json FROM pi_model_catalogue WHERE id=1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(catalogue) = catalogue {
+            let available: HashSet<String> = serde_json::from_str(&catalogue)?;
+            models.retain(|m| m.harness != Harness::Pi || available.contains(&m.model));
         }
     }
     for model in &mut models {
@@ -415,11 +440,15 @@ pub(super) fn read(db: &mut Connection, q: &ManagementQuery) -> Result<Managemen
         };
         let base="FROM usage_facts u LEFT JOIN management_prices m ON m.harness=u.harness AND m.model=u.model LEFT JOIN session_metadata n ON n.session=u.session LEFT JOIN removed_sessions r ON r.id=u.session WHERE u.occurred_at>=?1 AND u.occurred_at<=?2 AND (?3 IS NULL OR u.session=?3) AND (?4 IS NULL OR u.model=?4)";
         let aggregate="count(*),COALESCE(sum(u.input IS NULL OR u.output IS NULL),0),COALESCE(sum(u.cache_read IS NULL OR u.cache_write IS NULL),0),COALESCE(sum(m.price IS NULL),0),COALESCE(sum(u.input),0),COALESCE(sum(u.output),0),COALESCE(sum(u.cache_read),0),COALESCE(sum(u.cache_write),0),COALESCE(sum((COALESCE(u.input,0)*json_extract(m.price,'$.input')+COALESCE(u.output,0)*json_extract(m.price,'$.output')+COALESCE(u.cache_read,0)*json_extract(m.price,'$.cache_read')+COALESCE(u.cache_write,0)*json_extract(m.price,'$.cache_write'))*COALESCE(m.multiplier,1)/1000000.0),0.0) AS estimated_cost";
+        let cache_hit_rate =
+            "total(u.cache_read) FILTER (WHERE u.input IS NOT NULL AND u.output IS NOT NULL)
+            / NULLIF(total(u.input + COALESCE(u.cache_read,0) + COALESCE(u.cache_write,0))
+                FILTER (WHERE u.input IS NOT NULL AND u.output IS NOT NULL),0) AS cache_hit_rate";
         let from = q.from.unwrap_or(0) as i64;
         let to = q.to.unwrap_or(8_640_000_000_000_000) as i64;
         let session = q.session.as_ref().map(|s| s.as_str());
         data.totals = Some(tx.query_row(
-            &format!("{cte} SELECT 'total',{aggregate},NULL {base}"),
+            &format!("{cte} SELECT 'total',{aggregate},NULL,{cache_hit_rate} {base}"),
             params![from, to, session, q.model, None::<String>, &prices],
             group,
         )?);
@@ -460,7 +489,7 @@ pub(super) fn read(db: &mut Connection, q: &ManagementQuery) -> Result<Managemen
         };
         // All sorting and page boundaries apply to the full aggregate in SQL,
         // before LIMIT. Equal costs/numbers use the stable group key as a tie-break.
-        let sql=format!("{cte}, boundary AS (SELECT ?7 AS cost,?8 AS number), grouped AS (SELECT {key} AS group_key,{aggregate},{label} AS group_label,COALESCE(max(u.session_number),0) AS session_number {base} GROUP BY group_key) SELECT grouped.* FROM grouped CROSS JOIN boundary WHERE (?5 IS NULL OR {after}) ORDER BY {order} LIMIT 11");
+        let sql=format!("{cte}, boundary AS (SELECT ?7 AS cost,?8 AS number), grouped AS (SELECT {key} AS group_key,{aggregate},{label} AS group_label,{cache_hit_rate},COALESCE(max(u.session_number),0) AS session_number {base} GROUP BY group_key) SELECT grouped.* FROM grouped CROSS JOIN boundary WHERE (?5 IS NULL OR {after}) ORDER BY {order} LIMIT 11");
         let mut statement = tx.prepare(&sql)?;
         let mut groups = statement
             .query_map(
@@ -474,7 +503,7 @@ pub(super) fn read(db: &mut Connection, q: &ManagementQuery) -> Result<Managemen
                     cursor.as_ref().map_or(0.0, |c| c.cost),
                     cursor.as_ref().map_or(0, |c| c.number) as i64,
                 ],
-                |row| Ok((group(row)?, row.get::<_, SafeInteger>(11)?.get())),
+                |row| Ok((group(row)?, row.get::<_, SafeInteger>(12)?.get())),
             )?
             .collect::<Result<Vec<_>, _>>()?;
         if groups.len() > 10 {

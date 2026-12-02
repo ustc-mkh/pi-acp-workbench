@@ -5,7 +5,7 @@ import { emptyView } from './helpers/workbench-peer';
 import { Preferences } from '../webview/workbench-preferences';
 import { ManagementPanel } from '../webview/workbench-management';
 import type { UiCommand } from '../src/workbench-ui';
-import type { ManagementData } from '../src/workbench-protocol';
+import { managementData, type ManagementData } from '../src/workbench-protocol';
 afterEach(() => vi.unstubAllGlobals());
 it('generates only allowlisted Telegram config and never accepts a secret token or implicit first-sender pairing', () => {
   const input = {
@@ -125,6 +125,56 @@ it('stops automatic reads after failure and observes a recovered management rece
   expect(panel.root.textContent).not.toContain('等待确认');
   panel.setView(view, [], [recovered]);
   expect(sent).toHaveLength(4);
+  dom.window.close();
+});
+
+it('removes a deleted Pi model from settings despite stale session and usage data', () => {
+  const dom = new JSDOM();
+  vi.stubGlobal('document', dom.window.document);
+  const sent: UiCommand[] = [];
+  const panel = new ManagementPanel(
+    (m) => sent.push(m),
+    () => {},
+  );
+  const view = emptyView();
+  const model = 'custom/deleted';
+  view.catalogue.models = [{ id: model as never, name: 'Deleted model' }];
+  panel.setView(view, [], []);
+  const requestId = () => {
+    const last = sent.at(-1)!;
+    return last.type === 'read_management' ? last.request_id : 0;
+  };
+  const data: ManagementData = {
+    models: [
+      {
+        harness: 'Pi',
+        model,
+        hidden: false,
+        price: null,
+        default_price: null,
+        context_window: null,
+      },
+    ],
+    naming_policy: 'follow',
+    title_model: null,
+    groups: [],
+    totals: null,
+    next_cursor: null,
+  };
+  panel.openModels();
+  panel.receive({ type: 'management', request_id: requestId(), data });
+  const card = () => panel.root.querySelector(`[data-model="Pi:${model}"]`);
+  expect(card()?.textContent).toContain('Deleted model');
+  panel.openModels();
+  panel.receive({ type: 'management', request_id: requestId(), data: { ...data, models: [] } });
+  expect(card()).toBeNull();
+  expect(panel.root.querySelector(`option[value="${model}"]`)).toBeNull();
+
+  panel.openStatistics();
+  panel.receive({ type: 'management', request_id: requestId(), data });
+  panel.openModels();
+  panel.receive({ type: 'management_error', request_id: requestId(), error: 'offline' });
+  expect(card()).toBeNull();
   dom.window.close();
 });
 
@@ -279,27 +329,36 @@ it('renders searchable grouped models, four prices, explicit context, titles and
   const stats = sent.at(-1)!;
   const row = {
     key: 'Pi/vendor/model',
-    calls: 1,
-    missing: 0,
-    cache_missing: 0,
+    calls: 3,
+    missing: 1,
+    cache_missing: 1,
     unpriced: 0,
     input: 10,
     output: 2,
     cache_read: 1,
     cache_write: 0,
+    cache_hit_rate: 0.125,
     estimated_usd: 0.0001,
   };
   panel.receive({
     type: 'management',
     request_id: stats.type === 'read_management' ? stats.request_id : 0,
-    data: {
+    data: managementData.parse({
       ...data,
-      groups: [row],
+      groups: [
+        row,
+        { ...row, key: 'Pi/vendor/no-cache', cache_hit_rate: 0 },
+        { ...row, key: 'Pi/vendor/no-usage', cache_hit_rate: null },
+      ],
       totals: { ...row, key: 'total' },
       next_cursor: 'Pi/vendor/model',
-    },
+    }),
   });
   expect(dom.window.document.querySelectorAll('.stats-card')).toHaveLength(4);
+  expect(dom.window.document.querySelectorAll('.stats-card strong')[2].textContent).toBe('12.5%');
+  expect(
+    [...panel.root.querySelectorAll('td:nth-child(5)')].map((cell) => cell.textContent),
+  ).toEqual(['12.5%', '0.0%', '—']);
   click('下一页统计');
   expect(sent.at(-1)).toMatchObject({
     type: 'read_management',

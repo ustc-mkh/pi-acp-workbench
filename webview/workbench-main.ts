@@ -859,13 +859,11 @@ function render() {
   );
   imageView.retain(visibleImages);
   const snapshot = current();
-  error.textContent =
+  const currentError =
     state.error ||
     state.view?.error ||
-    (snapshot && typeof snapshot.status === 'object' ? snapshot.status.Failed : '') ||
-    (state.operations.some((op) => op.status === 'uncertain')
-      ? '有操作结果尚未确认，请打开会话选项查询原结果；不会自动重发。'
-      : '');
+    (snapshot && typeof snapshot.status === 'object' ? snapshot.status.Failed : '');
+  if (error.textContent !== currentError) error.textContent = currentError;
   settlePiDraft();
   newSession.disabled =
     !state.trusted ||
@@ -1001,20 +999,23 @@ function render() {
     interactions.replaceChildren();
   }
   operations.replaceChildren();
-  if (state.operations.some((operation) => operation.status === 'uncertain'))
+  const uncertain = state.operations.filter((op) => op.status === 'uncertain');
+  if (uncertain.length)
     operations.append(
-      button('Check operation receipts (never resend)', () => send({ type: 'recover_operations' })),
+      button(`查询 ${uncertain.length} 项未确认操作的回执（不会重发）`, () =>
+        send({ type: 'recover_operations' }),
+      ),
     );
-  const unknown = state.operations.filter(
-    (op) => op.status === 'uncertain' && op.code === 'unknown',
-  );
+  const unknown = uncertain.filter((op) => op.code === 'unknown');
   if (unknown.length)
     operations.append(
       button(`停止跟踪 ${unknown.length} 项未找到回执的操作（仅本地）`, () =>
         send({ type: 'stop_tracking_unknown', operations: unknown.map((op) => op.operation) }),
       ),
     );
-  for (const operation of state.operations.slice(-12)) {
+  const recentStart = state.operations.length - 12;
+  for (const [index, operation] of state.operations.entries()) {
+    if (index < recentStart && operation.status !== 'uncertain') continue;
     const row = element(
       'p',
       `${operation.method} · ${operation.status} · ${operation.operation}${operation.code ? ' · ' + operation.code : ''}${operation.error ? ': ' + operation.error : ''}`,

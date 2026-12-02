@@ -381,6 +381,7 @@ const usageGroup = object({
   cache_read: uint,
   cache_write: uint,
   estimated_usd: money,
+  cache_hit_rate: optional(nullable(checked(money, (rate) => rate <= 1))),
 });
 export const managementData = object({
   models: array(

@@ -53,6 +53,7 @@ export function installContextConfig(pi: ContextApi) {
         const registry = ctx.modelRegistry;
         const setModel = pi.setModel.bind(pi);
         const setting = object(input) && input.action !== 'refresh';
+        const includeDefaults = object(input) && input.includeDefaults === true;
         const file = piModelsConfigPath();
         if (setting) {
           if (
@@ -73,7 +74,7 @@ export function installContextConfig(pi: ContextApi) {
           await registry.refresh({ allowNetwork: false });
           const error = registry.getError?.();
           if (error) throw new Error('Pi 模型配置刷新失败，请检查 models.json。');
-          if (object(input) && input.includeDefaults === true && requestId && registry.getAll) {
+          if (includeDefaults && requestId && registry.getAll) {
             const all = registry.getAll();
             const available = registry.getAvailable?.() ?? all;
             if (available.length > 500 || all.length > 20000) throw new Error('模型目录超出上限。');
@@ -87,8 +88,9 @@ export function installContextConfig(pi: ContextApi) {
           const active = ctx.model;
           if (active?.provider && active.id) {
             const fresh = registry.find(active.provider, active.id);
-            if (!fresh) throw new Error('当前模型已从 Pi 模型目录移除。');
-            if (fresh.contextWindow !== active.contextWindow) {
+            if (!fresh && (setting || !includeDefaults))
+              throw new Error('当前模型已从 Pi 模型目录移除。');
+            if (fresh && fresh.contextWindow !== active.contextWindow) {
               const thinking = pi.getThinkingLevel?.();
               if (!(await setModel(fresh))) throw new Error('Pi 无法应用刷新后的模型。');
               if (thinking) pi.setThinkingLevel?.(thinking);
