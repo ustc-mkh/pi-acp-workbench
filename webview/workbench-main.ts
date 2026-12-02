@@ -1128,8 +1128,9 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
     error.textContent = 'Invalid workbench view message; refresh or reconnect';
   }
 });
-window.addEventListener('unload', () => {
+window.addEventListener('pagehide', (event) => {
   saveDisclosures(disclosureChanges.takeRecords());
+  if (event.persisted) return;
   disclosureChanges.disconnect();
   if (inputPreviewUrl) URL.revokeObjectURL(inputPreviewUrl);
   inputImages.clear();
