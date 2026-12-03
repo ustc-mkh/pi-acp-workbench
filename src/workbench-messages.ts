@@ -1,4 +1,16 @@
-import type { EntryHeader } from './workbench-protocol';
+import type { EntryHeader, SessionView } from './workbench-protocol';
+
+export const piRetryNoticePrefix = 'pi-workbench-retry-';
+
+export function isPiRetryNotice(row: EntryHeader, harness?: SessionView['harness']): boolean {
+  if (harness !== 'Pi' || row.role !== 'Agent' || row.image) return false;
+  if (row.message) return row.message.startsWith(piRetryNoticePrefix);
+  // Older adapters emitted these as standalone, unlabelled text chunks.
+  if (!('Inline' in row.text)) return false;
+  return /^(?:重试结束。|重试已耗尽，模型请求失败。|Retry finished, resuming\.|Retrying(?: \(attempt \d+\/\d+, waiting \d+s\))?\.\.\.)$/.test(
+    row.text.Inline.text.trim(),
+  );
+}
 
 /** Only adjacent, provider-identified text fragments belong to one message.
  * Images, missing identities, role/turn changes and gaps are hard boundaries. */

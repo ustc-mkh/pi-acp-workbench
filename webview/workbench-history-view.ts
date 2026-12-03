@@ -1,5 +1,5 @@
 import { element, button } from './workbench-elements';
-import { MessageProjection } from '../src/workbench-messages';
+import { isPiRetryNotice, MessageProjection } from '../src/workbench-messages';
 import { reconcile } from './workbench-dom';
 import { renderDiagrams } from './diagrams';
 import type { DiffView } from './workbench-diff-view';
@@ -204,10 +204,13 @@ export function createHistoryView({
         ),
       );
     const projected = messageProjection.update(rows);
+    const retryNotices = new Set<string>();
     const lastAnswers = new Map<string, string>();
-    for (const message of projected)
-      if (message.row.role === 'Agent' && !message.row.image)
+    for (const message of projected) {
+      if (isPiRetryNotice(message.row, snapshot.harness)) retryNotices.add(message.key);
+      else if (message.row.role === 'Agent' && !message.row.image)
         lastAnswers.set(message.row.turn, message.key);
+    }
     userInputs = [];
     for (const message of projected) {
       const completeText =
@@ -231,7 +234,9 @@ export function createHistoryView({
         completeText !== undefined
           ? { ...message.row, text: { Inline: { text: completeText } } }
           : message.row;
+      const retryNotice = retryNotices.has(message.key);
       const inActivity =
+        retryNotice ||
         row.role === 'Thought' ||
         (row.role === 'Agent' &&
           !row.image &&
@@ -382,7 +387,7 @@ export function createHistoryView({
         article.append(details);
       } else article.append(content);
       if (row.image) article.append(imageView.node(row.image, snapshot.id));
-      if (['Agent', 'User'].includes(row.role) && !row.image) {
+      if (['Agent', 'User'].includes(row.role) && !row.image && !retryNotice) {
         const fork = button('Fork here', () =>
           mutate({
             method: 'fork',

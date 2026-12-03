@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { piRetryNoticePrefix } from './workbench-messages';
 
 /** Narrow boundary to the pinned adapter. A settled event detaches its promise
  * BEFORE metadata I/O: a later extension wake must never resolve a newer prompt. */
@@ -111,6 +112,9 @@ export function piLiveUpdate(session: Session, update: Record<string, any>) {
 }
 export function piMessageId(session: Session) {
   return state(session).messageId;
+}
+export function piRetryNoticeId() {
+  return piRetryNoticePrefix + randomUUID();
 }
 export function handlePiRunEvent(session: Session, event: Record<string, any>): boolean {
   const value = state(session);

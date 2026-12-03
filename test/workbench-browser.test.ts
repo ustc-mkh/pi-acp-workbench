@@ -1300,7 +1300,7 @@ it('deletes a history session with one click without selecting it first', async 
   expect(b.sent.some((m) => m.type === 'select')).toBe(false);
 });
 
-it('folds settled intermediate narration but keeps final text and output images in the conversation', async () => {
+it.each([null, 'pi-workbench-retry-end'])('folds retry status %s', async (retryMessage) => {
   const b = await browser();
   b.state.view = {
     ...b.state.view!,
@@ -1337,13 +1337,25 @@ it('folds settled intermediate narration but keeps final text and output images 
         image: null,
         text: { Inline: { text: '最终回答。' } },
       },
+      {
+        seq: 4,
+        id: entryId.parse('retry-end'),
+        turn: 'turn' as never,
+        role: 'Agent',
+        message: retryMessage as never,
+        image: null,
+        text: { Inline: { text: retryMessage ? 'Retry succeeded.' : '\n重试结束。' } },
+      },
     ],
   };
   b.update();
   await expect
     .poll(() => b.document.querySelectorAll('#messages article.assistant').length)
-    .toBe(3);
+    .toBe(4);
   expect(b.document.querySelector('[data-entry=step]')!.closest('.activity-group')).not.toBeNull();
+  const notice = b.document.querySelector('[data-entry=retry-end]')!;
+  expect(notice.closest('.activity-group')).not.toBeNull();
+  expect(notice.querySelector('[data-fork]')).toBeNull();
   expect(b.document.querySelector('[data-entry=final]')!.closest('.activity-group')).toBeNull();
   expect(b.document.querySelector('figure')!.closest('.activity-group')).toBeNull();
   expect(b.document.querySelector<HTMLDetailsElement>('.activity-group')!.open).toBe(false);

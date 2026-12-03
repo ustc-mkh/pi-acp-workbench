@@ -17,6 +17,7 @@ import { Preferences } from './workbench-preferences';
 import { ManagementPanel } from './workbench-management';
 import { AttachmentDrafts } from './workbench-attachment-drafts';
 import { composePrompt } from '../src/workbench-input';
+import { isPiRetryNotice } from '../src/workbench-messages';
 import { createRenderer, selectionWithMath } from './markdown';
 import {
   HARNESSES,
@@ -912,7 +913,12 @@ function render() {
     preview: previewActive && !snapshot,
     historical: state.view?.historical || state.view?.loadingEarlier,
     hasActivity: Boolean(
-      state.view?.entries.some((row) => row.role === 'Thought' || !emptyToolTurns.has(row.turn)) ||
+      state.view?.entries.some(
+        (row) =>
+          row.role === 'Thought' ||
+          !emptyToolTurns.has(row.turn) ||
+          isPiRetryNotice(row, snapshot?.harness),
+      ) ||
         hasIntermediateAnswers(state.view?.entries || [], snapshot?.active_turn) ||
         state.view?.tools.length ||
         preferences.activityExpanded,

@@ -190,8 +190,13 @@ export async function buildAdapter({ outdir = 'dist' } = {}) {
   );
   source = replaceExactlyOnce(
     source,
-    'text: "Retry finished, resuming."',
-    'text: ev.success === false ? "\\n重试已耗尽，模型请求失败。" : "\\n重试结束。"',
+    'content: { type: "text", text: formatAutoRetryMessage(ev) }',
+    'messageId: piRetryNoticeId(),\n          content: { type: "text", text: formatAutoRetryMessage(ev) }',
+  );
+  source = replaceExactlyOnce(
+    source,
+    'content: { type: "text", text: "Retry finished, resuming." }',
+    'messageId: piRetryNoticeId(),\n          content: { type: "text", text: ev.success === false ? "重试已耗尽，模型请求失败。" : "重试结束。" }',
   );
   // Several Telegram sessions and VS Code windows may update the native registry together.
   source = replaceExactlyOnce(
@@ -331,7 +336,7 @@ export async function buildAdapter({ outdir = 'dist' } = {}) {
 
   source =
     `import {PiEventBacklog} from ${JSON.stringify(resolve('src/pi-event-backlog.ts'))};\n` +
-    `import {piRunBusy, handlePiRunEvent, settlePiRun, piMessageId, piLiveUpdate, cancelPiRun, rejectPiPrompt} from ${JSON.stringify(resolve('src/pi-session-runs.ts'))};\n` +
+    `import {piRunBusy, handlePiRunEvent, settlePiRun, piMessageId, piRetryNoticeId, piLiveUpdate, cancelPiRun, rejectPiPrompt} from ${JSON.stringify(resolve('src/pi-session-runs.ts'))};\n` +
     `import {resolvePiCommand} from ${JSON.stringify(resolve('src/pi-command.ts'))};\n` +
     source;
   source =
